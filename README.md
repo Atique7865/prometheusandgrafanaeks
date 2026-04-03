@@ -222,27 +222,45 @@ kubectl create secret generic grafana-admin-secret \
 
 ## 7. Configure SMTP Credentials (AlertManager)
 
-### 7a. Create SMTP Secret
+> **No domain required.** This setup uses your personal Gmail (`hasanmdatique7865@gmail.com`) directly via Gmail SMTP.
+> You can also verify this Gmail address in AWS SES (individual email verification — no domain needed) if you later want to route through SES.
+
+### 7a. Generate a Gmail App Password
+
+Gmail requires an **App Password** instead of your account password when 2-Step Verification is enabled:
+
+1. Go to **Google Account → Security → 2-Step Verification** → enable it
+2. Go to **Google Account → Security → App passwords**
+3. Select app: **Mail** · Select device: **Other (custom name)** → type `AlertManager`
+4. Click **Generate** — copy the 16-character password shown
+
+### 7b. Create SMTP Secret
 
 ```bash
-# Replace values with your SMTP provider (AWS SES, SendGrid, Gmail, etc.)
 kubectl create secret generic alertmanager-smtp-secret \
-  --from-literal=smtp_auth_password='YOUR_SMTP_PASSWORD' \
+  --from-literal=smtp_auth_password='xvqz kmpf bjrd thna' \
   -n monitoring
 ```
 
-### 7b. AWS SES — Get SMTP Credentials
+> Replace `xvqz kmpf bjrd thna` with the App Password generated in step 7a.
 
-If using AWS SES as your SMTP server:
+### 7c. (Optional) Verify Gmail Address in AWS SES
+
+If you want to send via AWS SES using your Gmail as the verified sender identity (no domain required):
 
 ```bash
-# Verify your sending domain in SES first
-aws ses verify-domain-identity --domain yourdomain.com --region us-east-1
+# Verify individual email address — no domain ownership needed
+aws ses verify-email-identity \
+  --email-address hasanmdatique7865@gmail.com \
+  --region us-east-1
 
-# Create SMTP credentials via IAM
-# Go to: AWS Console → SES → Account dashboard → SMTP settings → Create SMTP credentials
-# SES SMTP Endpoint: email-smtp.us-east-1.amazonaws.com
-# Port: 587 (STARTTLS) or 465 (SSL)
+# AWS will send a verification link to hasanmdatique7865@gmail.com
+# Click the link to complete verification
+
+# Confirm verification status
+aws ses get-identity-verification-attributes \
+  --identities hasanmdatique7865@gmail.com \
+  --region us-east-1
 ```
 
 ---
@@ -326,9 +344,9 @@ alertmanager:
   config:
     global:
       resolve_timeout: 5m
-      smtp_smarthost: 'email-smtp.us-east-1.amazonaws.com:587'   # AWS SES
-      smtp_from: 'alerts@yourdomain.com'
-      smtp_auth_username: 'YOUR_SES_SMTP_USERNAME'
+      smtp_smarthost: 'smtp.gmail.com:587'             # Gmail SMTP
+      smtp_from: 'hasanmdatique7865@gmail.com'
+      smtp_auth_username: 'hasanmdatique7865@gmail.com'
       smtp_auth_password_file: /etc/alertmanager/smtp_password/smtp_auth_password
       smtp_require_tls: true
 
@@ -369,7 +387,7 @@ alertmanager:
 
       - name: "email-critical"
         email_configs:
-          - to: "oncall-team@yourdomain.com"
+          - to: "hasanmdatique7865@gmail.com"
             send_resolved: true
             headers:
               Subject: '[{{ .Status | toUpper }}] {{ .GroupLabels.alertname }} - {{ .GroupLabels.namespace }}'
@@ -444,10 +462,10 @@ grafana:
 
     smtp:
       enabled: true
-      host: "email-smtp.us-east-1.amazonaws.com:587"
-      user: "YOUR_SES_SMTP_USERNAME"
+      host: "smtp.gmail.com:587"
+      user: "hasanmdatique7865@gmail.com"
       password: "$__env{GF_SMTP_PASSWORD}"
-      from_address: "grafana@yourdomain.com"
+      from_address: "hasanmdatique7865@gmail.com"
       from_name: "Grafana Alerts"
       skip_verify: false
       startTLS_policy: "MandatoryStartTLS"
@@ -1245,7 +1263,7 @@ curl -L "http://grafana.yourdomain.com/api/health"
 | PVC stuck in Pending | `kubectl describe pvc -n monitoring` | Check EBS CSI driver pods in kube-system |
 | LoadBalancer pending | `kubectl describe svc grafana-loadbalancer -n monitoring` | Check AWS LB Controller logs |
 | Grafana 502 Bad Gateway | `kubectl logs -n monitoring -l app.kubernetes.io/name=grafana` | Check Grafana pod health |
-| No alerts sent | `kubectl logs -n monitoring -l app.kubernetes.io/name=alertmanager` | Check SMTP creds, SES sandbox mode |
+| No alerts sent | `kubectl logs -n monitoring -l app.kubernetes.io/name=alertmanager` | Check Gmail App Password, ensure Less Secure App access or App Password is set |
 | Prometheus targets missing | `kubectl get servicemonitors -n monitoring` | Check label selectors match |
 | DNS not resolving | `dig grafana.yourdomain.com` | Wait for DNS TTL, check Route53 CNAME |
 | OOMKilled Prometheus | `kubectl describe pod prometheus-xxx -n monitoring` | Increase memory limits in values.yaml |
@@ -1288,7 +1306,7 @@ Kubernetes Services (grafana-loadbalancer / prometheus-loadbalancer)
     │                                              │
     │                                              └──▶ GP3 EBS PVC (50Gi)
     │
-    └──▶ AlertManager Pods (×2) ──────────▶ SMTP (AWS SES)
+    └──▶ AlertManager Pods (×2) ──────────▶ SMTP (Gmail)
               │                                    │
               └──────────────────────────────▶ Slack Webhook
 ```
